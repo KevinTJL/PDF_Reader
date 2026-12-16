@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="pdf-annotator" content="viewer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'">
   <title>PDF 注释器</title>
   <link rel="icon" href="icons/icon32.png">
   <link rel="stylesheet" href="lib/pdfjs/web/pdf_viewer.css">
@@ -63,6 +64,7 @@
         <input id="findInput" type="search" placeholder="搜索文档" autocomplete="off">
         <span id="findCount" class="find-count"></span>
       </label>
+      <button id="btnNotes" class="icon-btn" data-icon="notebook" title="笔记栏：自由记笔记，可以把注释拖进去"></button>
       <span id="saveStatus" class="save-status" aria-live="polite"></span>
       <button id="btnSave" class="btn-text" title="保存到 PDF 文件（Ctrl+S）">
         <span data-icon="save"></span><span>保存</span><i class="dirty-dot" hidden></i>
@@ -132,6 +134,36 @@
 
       <div id="dropHint" hidden><div>松开以打开 PDF</div></div>
     </div>
+
+    <aside id="notesPane" class="notes-pane" hidden aria-label="笔记">
+      <div id="notesResizer" class="notes-resizer" title="拖动调整宽度"></div>
+      <div class="notes-head">
+        <button id="notesBack" class="icon-btn" data-icon="chevronLeft" title="返回全部笔记" hidden></button>
+        <h2 id="notesTitle">笔记</h2>
+        <button id="notesNew" class="btn-text btn-small" title="新建一条笔记"><span data-icon="plus"></span><span>新建</span></button>
+        <button id="notesClose" class="icon-btn" data-icon="x" title="关闭笔记栏"></button>
+      </div>
+      <div id="notesList" class="notes-list"></div>
+      <div id="notesEditorWrap" class="notes-editor-wrap" hidden>
+        <div id="notesFormat" class="notes-format" role="toolbar" aria-label="格式">
+          <button data-cmd="bold" title="粗体（Ctrl+B）"><b>B</b></button>
+          <button data-cmd="italic" title="斜体（Ctrl+I）"><i>I</i></button>
+          <button data-cmd="strikeThrough" title="删除线"><s>S</s></button>
+          <span class="sep"></span>
+          <button data-cmd="h2" title="标题">H</button>
+          <button data-cmd="insertUnorderedList" title="项目列表">•≡</button>
+          <button data-cmd="insertOrderedList" title="编号列表">1.</button>
+          <button data-cmd="blockquote" title="引用">❝</button>
+          <span class="sep"></span>
+          <button data-cmd="removeFormat" title="清除格式" data-icon="clearFormat"></button>
+          <span class="spacer"></span>
+          <button data-act="delete" class="danger" title="删除这条笔记" data-icon="trash"></button>
+        </div>
+        <div id="notesEditor" class="notes-editor" contenteditable="true" spellcheck="false"
+             data-placeholder="在这里写笔记…&#10;可以把左侧的注释拖进来，或者在注释上点「加入笔记」。"></div>
+        <div class="notes-foot"><span id="notesSaved"></span></div>
+      </div>
+    </aside>
   </div>
 
   <div id="popover" class="popover" hidden></div>

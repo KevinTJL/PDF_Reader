@@ -11,7 +11,7 @@
 //     pos:[x, yTop]                            // note（图标左上角）
 //     comment, created, modified }
 
-import { storage } from './util.js';
+import { storage, uid } from './util.js';
 
 const MAX_HISTORY = 200;
 
@@ -19,6 +19,7 @@ export class AnnotationStore extends EventTarget {
   constructor() {
     super();
     this.list = [];
+    this.notes = []; // 自由笔记 [{ id, html, created, modified }]
     this.past = [];
     this.future = [];
     this.key = null;
@@ -41,14 +42,16 @@ export class AnnotationStore extends EventTarget {
       const prevFp = await storage.get(srcKey);
       if (!rec && prevFp && prevFp !== fingerprint) {
         const prev = await storage.get('doc:' + prevFp);
-        if (prev && Array.isArray(prev.annotations) && prev.annotations.length) {
-          rec = { annotations: prev.annotations, meta: prev.meta };
-          this.migratedCount = prev.annotations.length;
+        const prevNotes = prev && Array.isArray(prev.notes) ? prev.notes : [];
+        if (prev && ((Array.isArray(prev.annotations) && prev.annotations.length) || prevNotes.length)) {
+          rec = { annotations: prev.annotations || [], notes: prevNotes, meta: prev.meta };
+          this.migratedCount = rec.annotations.length + prevNotes.length;
         }
       }
       if (prevFp !== fingerprint) storage.set(srcKey, fingerprint);
     }
     this.list = Array.isArray(rec?.annotations) ? rec.annotations : [];
+    this.notes = Array.isArray(rec?.notes) ? rec.notes : [];
     this.meta = { ...(rec?.meta || {}), ...meta };
     this.past = [];
     this.future = [];
@@ -107,12 +110,53 @@ export class AnnotationStore extends EventTarget {
     return a;
   }
 
-  /** 直接替换全部注释（打开文件时用，不产生撤销点） */
-  load(list) {
+  /** 直接替换全部注释和笔记（打开文件时用，不产生撤销点） */
+  load(list, notes = null) {
     this.list = list;
+    if (notes) this.notes = notes;
     this.past = [];
     this.future = [];
     this._emit(null);
+    this.dispatchEvent(new CustomEvent('notes'));
+  }
+
+  // ---------- 自由笔记（不进撤销栈，编辑器自己有撤销） ----------
+
+  addNote(html = '') {
+    const now = Date.now();
+    const n = { id: uid(), html, created: now, modified: now };
+    this.notes.unshift(n);
+    this._emitNotes();
+    return n;
+  }
+
+  updateNote(id, html) {
+    const n = this.notes.find((x) => x.id === id);
+    if (!n) return null;
+    n.html = html;
+    n.modified = Date.now();
+    this._emitNotes();
+    return n;
+  }
+
+  removeNote(id) {
+    const i = this.notes.findIndex((x) => x.id === id);
+    if (i < 0) return;
+    this.notes.splice(i, 1);
+    this._emitNotes();
+  }
+
+  replaceNotes(notes) {
+    this.notes = notes;
+    this._emitNotes();
+  }
+
+  _emitNotes() {
+    this.dispatchEvent(new CustomEvent('notes'));
+    this.meta.annUpdated = Date.now();
+    this._dirty = true;
+    this.dispatchEvent(new CustomEvent('status', { detail: 'saving' }));
+    this._scheduleSave(600);
   }
 
   replaceAll(list) {
@@ -173,6 +217,7 @@ export class AnnotationStore extends EventTarget {
     try {
       await storage.set(this.key, {
         annotations: this.list,
+        notes: this.notes,
         meta: { ...this.meta, updated: Date.now() },
       });
       if (this._dirty) {
