@@ -8,6 +8,7 @@
   <title>PDF 注释器</title>
   <link rel="icon" href="icons/icon32.png">
   <link rel="stylesheet" href="lib/pdfjs/web/pdf_viewer.css">
+  <link rel="stylesheet" href="lib/katex/katex.min.css">
   <link rel="stylesheet" href="viewer.css">
   <script type="module" src="js/viewer.js"></script>
 </head>
@@ -154,6 +155,7 @@
           <button data-cmd="insertUnorderedList" title="项目列表">•≡</button>
           <button data-cmd="insertOrderedList" title="编号列表">1.</button>
           <button data-cmd="blockquote" title="引用">❝</button>
+          <button data-act="math" title="插入公式（也可以直接输入 $…$ 行内公式、$$…$$ 独立公式）">∑</button>
           <span class="sep"></span>
           <button data-cmd="removeFormat" title="清除格式" data-icon="clearFormat"></button>
           <span class="spacer"></span>
@@ -162,6 +164,21 @@
         <div id="notesEditor" class="notes-editor" contenteditable="true" spellcheck="false"
              data-placeholder="在这里写笔记…&#10;可以把左侧的注释拖进来，或者在注释上点「加入笔记」。"></div>
         <div class="notes-foot"><span id="notesSaved"></span></div>
+        <div id="mathDialog" class="math-dialog" hidden role="dialog" aria-label="编辑公式">
+          <div class="math-dialog-head">
+            <strong>公式（LaTeX）</strong>
+            <label><input type="checkbox" id="mathBlock"> 独立成行</label>
+          </div>
+          <textarea id="mathInput" spellcheck="false" placeholder="例如 \frac{a}{b}、\sum_{i=1}^{n} x_i、\mathbf{W}x+b"></textarea>
+          <div id="mathPreview" class="math-preview"></div>
+          <div class="math-dialog-actions">
+            <button id="mathDelete" class="btn-text btn-small danger" hidden>删除</button>
+            <span class="spacer"></span>
+            <span class="muted hint">Ctrl+Enter 确定</span>
+            <button id="mathCancel" class="btn-text btn-small">取消</button>
+            <button id="mathOk" class="btn-primary btn-small">插入</button>
+          </div>
+        </div>
       </div>
     </aside>
   </div>

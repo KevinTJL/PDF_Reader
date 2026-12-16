@@ -1,6 +1,10 @@
 // 笔记栏：像 Zotero 一样，每份 PDF 可以写多条自由笔记。
-// 支持粗体、斜体、标题、列表、引用；可以把注释拖进来，或在注释/选中文字上点「加入笔记」，
+// 支持粗体、斜体、标题、列表、引用、LaTeX 公式；可以把注释拖进来，或在注释/选中文字上点「加入笔记」，
 // 会插入带页码的引用，点页码能跳回 PDF 对应位置。
+//
+// 公式只保存 LaTeX 源码（data-tex），显示时用 KaTeX 渲染：
+//   <span class="note-math" data-tex="x^2"></span>          行内公式  $x^2$
+//   <div class="note-math-block" data-tex="\sum x"></div>   独立公式  $$\sum x$$
 
 import { escapeHtml, cleanText, TYPE_LABELS } from './util.js';
 
@@ -15,7 +19,10 @@ const DROP_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'TEMP
 
 function cleanNode(node) {
   for (const child of [...node.childNodes]) {
-    if (child.nodeType === Node.TEXT_NODE) continue;
+    if (child.nodeType === Node.TEXT_NODE) {
+      if (child.nodeValue.includes('\u200B')) child.nodeValue = child.nodeValue.replace(/\u200B/g, '');
+      continue;
+    }
     if (child.nodeType !== Node.ELEMENT_NODE) {
       child.remove();
       continue;
@@ -23,6 +30,24 @@ function cleanNode(node) {
     const tag = child.tagName.toUpperCase();
     if (DROP_TAGS.has(tag)) {
       child.remove();
+      continue;
+    }
+    // 公式：只保留 LaTeX 源码，渲染结果每次显示时重新生成
+    const mathKind =
+      tag === 'SPAN' && child.classList.contains('note-math') ? 'note-math'
+      : tag === 'DIV' && child.classList.contains('note-math-block') ? 'note-math-block'
+      : null;
+    if (mathKind) {
+      const tex = (child.getAttribute('data-tex') || '').slice(0, 5000);
+      child.replaceChildren();
+      for (const a of [...child.attributes]) child.removeAttribute(a.name);
+      if (!tex.trim()) {
+        child.remove();
+        continue;
+      }
+      child.className = mathKind;
+      child.setAttribute('data-tex', tex);
+      child.setAttribute('contenteditable', 'false');
       continue;
     }
     cleanNode(child);
@@ -90,6 +115,7 @@ export function noteToMarkdown(html) {
       else if (t === 'S' || t === 'STRIKE') out += inner.trim() ? `~~${inner.trim()}~~` : '';
       else if (t === 'CODE') out += '`' + c.textContent + '`';
       else if (t === 'SPAN' && c.classList.contains('note-cite')) out += `（${c.textContent.trim()}）`;
+      else if (t === 'SPAN' && c.classList.contains('note-math')) out += `$${c.dataset.tex}$`;
       else if (isBlock(t)) out += '\n' + block(c, '') + '\n';
       else out += inner;
     }
@@ -102,6 +128,7 @@ export function noteToMarkdown(html) {
     if (t === 'H2') return `## ${inline(node).trim()}`;
     if (t === 'H3') return `### ${inline(node).trim()}`;
     if (t === 'HR') return '---';
+    if (t === 'DIV' && node.classList.contains('note-math-block')) return `$$\n${node.dataset.tex}\n$$`;
     if (t === 'PRE') return '```\n' + node.textContent.replace(/\n$/, '') + '\n```';
     if (t === 'BLOCKQUOTE') {
       const body = children(node, '').trim();
@@ -156,8 +183,53 @@ export function noteTitle(html) {
 }
 
 export function notePreview(html) {
-  return parse(html).textContent.replace(/\s+/g, ' ').trim().slice(0, 160);
+  return noteToMarkdown(html)
+    .replace(/^\s*(#+|>)\s*/gm, '')
+    .replace(/\*\*|~~|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 160);
 }
+
+// ---------------------------------------------------------------- 公式
+
+let katexPromise = null;
+const loadKatex = () => (katexPromise ??= import('../lib/katex/katex.mjs').then((m) => m.default));
+
+// 注意：这里故意不带 contenteditable="false"，并且先放公式源码当内容——
+// Chrome 的 insertHTML 会把不可编辑或空的行内元素挪到段落外面。renderMath 渲染时再替换掉。
+export function mathHtml(tex, block) {
+  const t = escapeHtml(tex.trim());
+  return block ? `<div class="note-math-block" data-tex="${t}">${t}</div>` : `<span class="note-math" data-tex="${t}">${t}</span>`;
+}
+
+function katexOptions(block) {
+  return { displayMode: block, throwOnError: false, strict: 'ignore', trust: false, maxExpand: 500 };
+}
+
+/** 渲染 root 里还没渲染（或源码改过）的公式 */
+export async function renderMath(root) {
+  const nodes = [...root.querySelectorAll('.note-math, .note-math-block')].filter(
+    (el) => el.dataset.rendered !== el.dataset.tex
+  );
+  if (!nodes.length) return;
+  const katex = await loadKatex();
+  for (const el of nodes) {
+    const tex = el.dataset.tex || '';
+    try {
+      katex.render(tex, el, katexOptions(el.classList.contains('note-math-block')));
+    } catch {
+      el.textContent = tex;
+    }
+    el.dataset.rendered = tex;
+    el.setAttribute('contenteditable', 'false');
+    el.title = '点击编辑公式';
+  }
+}
+
+// 粘贴文字里的公式：$$…$$、\[…\]、\(…\)，以及看起来像公式的 $…$（避免把 “$5 和 $10” 当成公式）
+const MATH_RE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$\w])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?![\w$])/g;
+const looksLikeMath = (s) => /[\\^_{}=<>+\-*/|]/.test(s) || !/\s/.test(s) || s.length <= 12;
 
 const cite = (page, annId) =>
   `<span class="note-cite" contenteditable="false" data-page="${page}"${annId ? ` data-ann="${escapeHtml(annId)}"` : ''}>第 ${page} 页</span>`;
@@ -182,13 +254,29 @@ export function quoteToNoteHtml(text, page) {
 
 /** 粘贴/拖入的纯文本：PDF 里折行的段落接回去，空行当作分段 */
 function textToHtml(text) {
-  const paras = text.replace(/\r\n?/g, '\n').split(/\n{2,}/);
-  return paras
+  const maths = [];
+  const ph = (i) => `\uE000${i}\uE001`;
+  const src = text.replace(/\r\n?/g, '\n').replace(MATH_RE, (all, b1, b2, i1, i2) => {
+    const block = b1 ?? b2;
+    if (block != null) {
+      maths.push({ tex: block, block: true });
+      return `\n\n${ph(maths.length - 1)}\n\n`;
+    }
+    if (i2 != null && !looksLikeMath(i2)) return all;
+    maths.push({ tex: i1 ?? i2, block: false });
+    return ph(maths.length - 1);
+  });
+  const fill = (html) => html.replace(/\uE000(\d+)\uE001/g, (_, i) => mathHtml(maths[+i].tex, maths[+i].block));
+  return src
+    .split(/\n{2,}/)
+    .filter((p) => p.trim())
     .map((p) => {
+      const only = p.trim().match(/^\uE000(\d+)\uE001$/);
+      if (only && maths[+only[1]].block) return fill(p.trim());
       const lines = p.split('\n');
       const avg = lines.reduce((s, l) => s + l.length, 0) / lines.length;
       const joined = lines.length > 1 && avg >= 40 ? cleanText(p) : null;
-      return `<p>${joined != null ? escapeHtml(joined) : lines.map(escapeHtml).join('<br>')}</p>`;
+      return `<p>${fill(joined != null ? escapeHtml(joined) : lines.map(escapeHtml).join('<br>'))}</p>`;
     })
     .join('');
 }
@@ -227,7 +315,15 @@ export class NotesPane {
       format: $('notesFormat'),
       saved: $('notesSaved'),
       resizer: $('notesResizer'),
+      mathDialog: $('mathDialog'),
+      mathInput: $('mathInput'),
+      mathBlock: $('mathBlock'),
+      mathPreview: $('mathPreview'),
+      mathOk: $('mathOk'),
+      mathCancel: $('mathCancel'),
+      mathDelete: $('mathDelete'),
     };
+    this.mathTarget = null;
     this._bind();
     store.addEventListener('notes', () => this._onStoreNotes());
   }
@@ -277,6 +373,7 @@ export class NotesPane {
         // 空笔记先放一个空段落，输入的文字就会落在 <p> 里
         this.el.editor.innerHTML = sanitizeNoteHtml(note.html) || '<p><br></p>';
         this.el.editor.dataset.noteId = note.id;
+        renderMath(this.el.editor);
       }
       this.el.saved.textContent = '修改于 ' + fmtTime(note.modified);
       this._updateEmpty();
@@ -338,6 +435,7 @@ export class NotesPane {
       this._focusEnd();
     }
     document.execCommand('insertHTML', false, html);
+    renderMath(ed);
     this._updateEmpty();
     this._saveSoon(0);
   }
@@ -354,6 +452,7 @@ export class NotesPane {
 
   /** 离开当前笔记：保存；空笔记直接删掉 */
   _leaveNote() {
+    this._closeMath(false);
     if (!this.currentId) return;
     this._saveNow();
     const n = this.store.notes.find((x) => x.id === this.currentId);
@@ -363,7 +462,7 @@ export class NotesPane {
 
   _updateEmpty() {
     const ed = this.el.editor;
-    ed.classList.toggle('is-empty', !ed.textContent.trim() && !ed.querySelector('li, blockquote, hr, .note-cite'));
+    ed.classList.toggle('is-empty', !ed.textContent.trim() && !ed.querySelector('li, blockquote, hr, .note-cite, .note-math, .note-math-block'));
   }
 
   _focusEnd() {
@@ -427,8 +526,131 @@ export class NotesPane {
     this._saveSoon(0);
   }
 
+  // ---------- 公式 ----------
+
+  /** 打出 $…$ 或 $$…$$ 的最后一个 $ 时，把它变成公式 */
+  _autoMath() {
+    const sel = window.getSelection();
+    if (!sel.rangeCount || !sel.isCollapsed) return;
+    const node = sel.anchorNode;
+    if (!node || node.nodeType !== Node.TEXT_NODE || !this.el.editor.contains(node)) return;
+    const before = node.nodeValue.slice(0, sel.anchorOffset);
+    let m = before.match(/\$\$([^$]*[^\s$][^$]*)\$\$$/);
+    const block = !!m;
+    if (!m) m = before.match(/(^|[^$\\])\$([^\s$](?:[^$]*[^\s$])?)\$$/);
+    if (!m) return;
+    const tex = block ? m[1] : m[2];
+    const start = before.length - m[0].length + (block ? 0 : m[1].length);
+    const r = document.createRange();
+    r.setStart(node, start);
+    r.setEnd(node, sel.anchorOffset);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.execCommand('insertHTML', false, block ? mathHtml(tex, true) + '<p><br></p>' : mathHtml(tex, false) + '\u200B');
+    renderMath(this.el.editor);
+  }
+
+  _openMath(target = null) {
+    const { el } = this;
+    const sel = window.getSelection();
+    let initial = '';
+    if (!target && sel.rangeCount && !sel.isCollapsed && el.editor.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      initial = sel.toString();
+      this.lastRange = sel.getRangeAt(0).cloneRange();
+    }
+    this.mathTarget = target;
+    el.mathInput.value = target ? target.dataset.tex : initial;
+    el.mathBlock.checked = target ? target.classList.contains('note-math-block') : false;
+    el.mathDelete.hidden = !target;
+    el.mathOk.textContent = target ? '更新' : '插入';
+    el.mathDialog.hidden = false;
+    this._previewMath();
+    el.mathInput.focus();
+    el.mathInput.select();
+  }
+
+  async _previewMath() {
+    const { el } = this;
+    const katex = await loadKatex();
+    const tex = el.mathInput.value.trim();
+    if (!tex) {
+      el.mathPreview.textContent = '预览';
+      el.mathPreview.classList.add('empty');
+      return;
+    }
+    el.mathPreview.classList.remove('empty');
+    try {
+      katex.render(tex, el.mathPreview, katexOptions(el.mathBlock.checked));
+    } catch (e) {
+      el.mathPreview.textContent = e.message;
+    }
+  }
+
+  _closeMath(refocus = true) {
+    if (this.el.mathDialog.hidden) return;
+    this.el.mathDialog.hidden = true;
+    this.mathTarget = null;
+    if (refocus) this.el.editor.focus();
+  }
+
+  _commitMath() {
+    const { el } = this;
+    const tex = el.mathInput.value.trim();
+    const block = el.mathBlock.checked;
+    const target = this.mathTarget;
+    this._closeMath(false);
+    if (target && target.isConnected) {
+      if (!tex) target.remove();
+      else if (target.classList.contains('note-math-block') === block) {
+        target.dataset.tex = tex;
+      } else {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = mathHtml(tex, block);
+        const node = tpl.content.firstChild;
+        if (block) {
+          // 行内 → 独立：放到所在段落后面
+          const para = target.parentElement.closest('p, h2, h3');
+          if (para && el.editor.contains(para)) {
+            target.remove();
+            para.after(node);
+            if (!para.textContent.replace(/\u200B/g, '').trim() && !para.querySelector('.note-math, .note-cite')) para.remove();
+          } else target.replaceWith(node);
+        } else {
+          // 独立 → 行内：包进一个段落
+          const p = document.createElement('p');
+          p.append(node, '\u200B');
+          target.replaceWith(p);
+        }
+      }
+      renderMath(el.editor);
+      this._updateEmpty();
+      this._saveSoon(0);
+      return;
+    }
+    if (!tex) return;
+    this.insertHtml(block ? mathHtml(tex, true) + '<p><br></p>' : mathHtml(tex, false) + '\u200B');
+  }
+
   _bind() {
     const { el } = this;
+    el.mathInput.addEventListener('input', () => this._previewMath());
+    el.mathBlock.addEventListener('change', () => this._previewMath());
+    el.mathOk.addEventListener('click', () => this._commitMath());
+    el.mathCancel.addEventListener('click', () => this._closeMath());
+    el.mathDelete.addEventListener('click', () => {
+      el.mathInput.value = '';
+      this._commitMath();
+    });
+    el.mathDialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._closeMath();
+      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        this._commitMath();
+      }
+    });
     el.add.addEventListener('click', () => this.newNote(''));
     el.back.addEventListener('click', () => {
       this._leaveNote();
@@ -449,6 +671,7 @@ export class NotesPane {
       const b = e.target.closest('button');
       if (!b) return;
       if (b.dataset.cmd) this._format(b.dataset.cmd);
+      else if (b.dataset.act === 'math') this._openMath();
       else if (b.dataset.act === 'delete') {
         const n = this.store.notes.find((x) => x.id === this.currentId);
         if (!n) return;
@@ -465,7 +688,8 @@ export class NotesPane {
     try {
       document.execCommand('defaultParagraphSeparator', false, 'p');
     } catch {}
-    ed.addEventListener('input', () => {
+    ed.addEventListener('input', (e) => {
+      if (e.inputType === 'insertText' && e.data === '$') this._autoMath();
       this._updateEmpty();
       this._saveSoon();
     });
@@ -479,11 +703,14 @@ export class NotesPane {
     ed.addEventListener('click', (e) => {
       const c = e.target.closest('.note-cite');
       if (c) this.onJump(c.dataset.ann || null, Number(c.dataset.page));
+      const m = e.target.closest('.note-math, .note-math-block');
+      if (m && ed.contains(m)) this._openMath(m);
     });
     ed.addEventListener('paste', (e) => {
       e.preventDefault();
       const text = e.clipboardData.getData('text/plain');
       if (text) document.execCommand('insertHTML', false, textToHtml(text));
+      renderMath(ed);
     });
     ed.addEventListener('dragover', (e) => {
       const types = [...e.dataTransfer.types];
@@ -506,6 +733,7 @@ export class NotesPane {
       } else this._focusEnd();
       const a = annId && this.store.get(annId);
       document.execCommand('insertHTML', false, a ? annotationToNoteHtml(a) : textToHtml(text));
+      renderMath(ed);
       this._saveSoon(0);
     });
 
