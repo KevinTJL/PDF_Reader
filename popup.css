@@ -44,11 +44,3 @@ button.link { border: 0; padding: 0; background: none; color: var(--accent); tex
   background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-bottom: 10px;
 }
 footer { color: var(--muted); font-size: 12px; }
-
-.mode { border: 1px solid var(--line); border-radius: 10px; margin: 10px 0 0; padding: 8px 12px 10px; }
-.mode legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
-.radio { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; }
-.radio input { margin-top: 3px; accent-color: var(--accent); }
-.radio small { display: block; color: var(--muted); font-size: 12px; }
-.status { margin: 6px 0 0; font-size: 12px; border-radius: 6px; padding: 6px 8px; background: #fff4e5; color: #8a4b00; }
-.status.ok { background: #eaf6ec; color: #1f6b33; }
