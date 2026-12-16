@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>PDF 注释器</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="lib/pdfjs/web/pdf_viewer.css">
+  <link rel="stylesheet" href="viewer.css">
+  <script type="module" src="js/viewer.js"></script>
+</head>
+<body class="tool-select">
+  <header id="toolbar">
+    <div class="tb-group">
+      <button id="btnSidebar" class="icon-btn" data-icon="sidebar" title="侧栏：注释列表 / 目录"></button>
+      <button id="btnOpen" class="icon-btn" data-icon="folder" title="打开本地 PDF（Ctrl+O）"></button>
+      <span class="sep"></span>
+      <button id="btnPrev" class="icon-btn" data-icon="chevronLeft" title="上一页"></button>
+      <input id="pageInput" class="page-input" value="–" aria-label="页码" autocomplete="off">
+      <span id="pageCount" class="muted nowrap">/ –</span>
+      <button id="btnNext" class="icon-btn" data-icon="chevronRight" title="下一页"></button>
+      <span class="sep"></span>
+      <button id="btnZoomOut" class="icon-btn" data-icon="minus" title="缩小（Ctrl −）"></button>
+      <select id="zoomSelect" title="缩放">
+        <option value="auto">自动缩放</option>
+        <option value="page-width">适合宽度</option>
+        <option value="page-fit">整页</option>
+        <option value="page-actual">实际大小</option>
+        <option value="0.5">50%</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="4">400%</option>
+        <option value="custom" id="zoomCustom" hidden></option>
+      </select>
+      <button id="btnZoomIn" class="icon-btn" data-icon="plus" title="放大（Ctrl +）"></button>
+    </div>
+
+    <div class="tb-group tools" role="toolbar" aria-label="注释工具">
+      <button class="icon-btn tool" data-tool="select" data-icon="pointer" title="选择 / 阅读（V）&#10;选中文字后会弹出快捷高亮"></button>
+      <button class="icon-btn tool" data-tool="highlight" data-icon="highlighter" title="高亮（H）：拖选文字即高亮"></button>
+      <button class="icon-btn tool" data-tool="underline" data-icon="underline" title="下划线（U）：拖选文字即加下划线"></button>
+      <button class="icon-btn tool" data-tool="ink" data-icon="pen" title="画笔（P）：手写 / 圈画"></button>
+      <button class="icon-btn tool" data-tool="rect" data-icon="square" title="矩形框（R）：框出图表、公式"></button>
+      <button class="icon-btn tool" data-tool="note" data-icon="note" title="便签（N）：点击页面放置"></button>
+      <button class="icon-btn tool" data-tool="eraser" data-icon="eraser" title="橡皮擦（E）：点击或拖过注释即删除"></button>
+      <button class="icon-btn tool" data-tool="capture" data-icon="crop" title="截图给 AI（S）：框选一块区域，复制成图片，可直接粘贴给 Gemini"></button>
+      <span class="sep"></span>
+      <div id="palette" class="palette" aria-label="颜色"></div>
+      <div id="widthPicker" class="width-picker" hidden aria-label="粗细"></div>
+      <span class="sep"></span>
+      <button id="btnUndo" class="icon-btn" data-icon="undo" title="撤销（Ctrl+Z）" disabled></button>
+      <button id="btnRedo" class="icon-btn" data-icon="redo" title="重做（Ctrl+Shift+Z）" disabled></button>
+    </div>
+
+    <div class="tb-group tb-right">
+      <label class="search" title="在文档中搜索（Ctrl+F）。回车下一个，Shift+回车上一个">
+        <span data-icon="search" class="search-icon"></span>
+        <input id="findInput" type="search" placeholder="搜索文档" autocomplete="off">
+        <span id="findCount" class="find-count"></span>
+      </label>
+      <span id="saveStatus" class="save-status" aria-live="polite"></span>
+      <button id="btnSave" class="btn-text" title="保存到 PDF 文件（Ctrl+S）">
+        <span data-icon="save"></span><span>保存</span><i class="dirty-dot" hidden></i>
+      </button>
+      <div class="menu-wrap">
+        <button id="btnExport" class="btn-text" aria-haspopup="menu">
+          <span data-icon="download"></span><span>更多</span>
+        </button>
+        <div id="exportMenu" class="menu" role="menu" hidden>
+          <button role="menuitem" data-action="save-as">另存为…<kbd>Ctrl+Shift+S</kbd></button>
+          <button role="menuitem" data-action="print">打印（含注释）<kbd>Ctrl+P</kbd></button>
+          <button role="menuitem" data-action="copy-page-text">复制本页文字（发给 AI）</button>
+          <button role="menuitem" data-action="copy-all-text">复制全文（发给 AI）</button>
+          <button role="menuitem" data-action="open-native-tab">在新标签页用 Chrome 阅读器打开</button>
+          <hr>
+          <button role="menuitem" data-action="export-md">导出笔记（Markdown）</button>
+          <button role="menuitem" data-action="export-json">备份注释（JSON）</button>
+          <button role="menuitem" data-action="import-json">从备份导入注释…</button>
+          <hr>
+          <button role="menuitem" data-action="download-original">下载不含注释的 PDF</button>
+          <button role="menuitem" data-action="clear-all" class="danger">清空本文件的所有注释</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="main">
+    <aside id="sidebar" hidden>
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="annotations" class="active">注释 <span id="annCount" class="badge">0</span></button>
+        <button role="tab" data-tab="outline">目录</button>
+      </div>
+      <div id="annList" class="panel" role="tabpanel"></div>
+      <div id="outlinePanel" class="panel" role="tabpanel" hidden></div>
+    </aside>
+
+    <div id="viewerWrap">
+      <div id="viewerContainer" tabindex="0">
+        <div id="viewer" class="pdfViewer"></div>
+      </div>
+
+      <div id="emptyState" class="center-card" hidden>
+        <img src="icons/icon128.png" alt="" width="72" height="72">
+        <h2>打开一个 PDF 开始注释</h2>
+        <p>也可以直接把 PDF 文件拖到这个页面。<br>注释会按文件内容自动保存，下次打开同一份 PDF 会自动恢复。</p>
+        <button id="btnOpenBig" class="btn-primary">选择 PDF 文件…</button>
+      </div>
+
+      <div id="loadingState" class="center-card" hidden>
+        <div class="spinner"></div>
+        <p id="loadingText">正在加载 PDF…</p>
+      </div>
+
+      <div id="errorState" class="center-card" hidden>
+        <h2>无法打开这个 PDF</h2>
+        <p id="errorText"></p>
+        <div class="row">
+          <button id="btnErrorOpen" class="btn-primary">手动选择文件…</button>
+          <a id="errorOriginal" class="btn-text" target="_self" hidden>用 Chrome 原生阅读器打开</a>
+        </div>
+      </div>
+
+      <div id="dropHint" hidden><div>松开以打开 PDF</div></div>
+    </div>
+  </div>
+
+  <div id="popover" class="popover" hidden></div>
+  <div id="selbar" class="selbar" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="jsonInput" accept="application/json,.json" hidden>
+</body>
+</html>

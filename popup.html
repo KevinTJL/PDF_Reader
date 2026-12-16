@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>PDF 注释器</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="24" height="24">
+    <h1>PDF 注释器</h1>
+  </header>
+
+  <label class="switch-row">
+    <span>
+      <strong>自动用注释器打开 PDF</strong>
+      <small>关闭后 PDF 会用 Chrome 自带阅读器打开</small>
+    </span>
+    <input type="checkbox" id="autoOpen" role="switch">
+  </label>
+
+  <div class="actions">
+    <button id="openCurrent" class="primary">在注释器中打开当前标签页</button>
+    <button id="openLocal">打开本地 PDF 文件…</button>
+  </div>
+
+  <div id="fileAccess" class="notice" hidden>
+    要自动打开电脑上的 PDF（file:// 地址），请在扩展详情页里开启
+    <b>「允许访问文件网址」</b>。
+    <button id="openSettings" class="link">去开启</button>
+  </div>
+
+  <footer>阅读时按 Ctrl+S 可把注释直接保存进 PDF 文件；注释也会自动保存在浏览器里。</footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>
