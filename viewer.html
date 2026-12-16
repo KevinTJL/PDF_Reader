@@ -2,6 +2,8 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="pdf-annotator" content="viewer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PDF 注释器</title>
   <link rel="icon" href="icons/icon32.png">
   <link rel="stylesheet" href="lib/pdfjs/web/pdf_viewer.css">
@@ -92,9 +94,13 @@
       <div class="tabs" role="tablist">
         <button role="tab" data-tab="annotations" class="active">注释 <span id="annCount" class="badge">0</span></button>
         <button role="tab" data-tab="outline">目录</button>
+        <button role="tab" data-tab="text" title="整份 PDF 的文字。Gemini 读不到全文时，打开这一页再问">全文</button>
       </div>
       <div id="annList" class="panel" role="tabpanel"></div>
       <div id="outlinePanel" class="panel" role="tabpanel" hidden></div>
+      <div id="textPanel" class="panel" role="tabpanel" hidden>
+        <p class="panel-hint">这里是整份 PDF 的文字和你的注释。如果 Gemini 说读不到内容，打开这一页后再问它。</p>
+      </div>
     </aside>
 
     <div id="viewerWrap">
@@ -119,6 +125,7 @@
         <p id="errorText"></p>
         <div class="row">
           <button id="btnErrorOpen" class="btn-primary">手动选择文件…</button>
+          <button id="btnErrorExt" class="btn-text" hidden>改用扩展内置版打开</button>
           <a id="errorOriginal" class="btn-text" target="_self" hidden>用 Chrome 原生阅读器打开</a>
         </div>
       </div>
@@ -130,6 +137,8 @@
   <div id="popover" class="popover" hidden></div>
   <div id="selbar" class="selbar" hidden></div>
   <div id="toast" class="toast" hidden></div>
+
+  <section id="docText" class="doc-text visually-hidden" aria-label="PDF 全文（供 AI 助手读取）"></section>
 
   <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
   <input type="file" id="jsonInput" accept="application/json,.json" hidden>
