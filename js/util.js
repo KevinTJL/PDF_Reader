@@ -1,5 +1,3 @@
-import { platform } from './platform.js';
-
 // 公共常量与小工具
 
 export const COLORS = [
@@ -146,8 +144,23 @@ export function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-/** 存储：扩展页面用 chrome.storage.local；网页版经桥接页读写扩展的存储；都不行时退回 localStorage */
+/** 简单的存储封装：扩展环境下用 chrome.storage.local，否则退回 localStorage（便于本地调试） */
+const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+
 export const storage = {
-  get: (key) => platform.storageGet(key),
-  set: (key, value) => platform.storageSet(key, value),
+  async get(key) {
+    if (hasChromeStorage) {
+      const r = await chrome.storage.local.get(key);
+      return r[key] ?? null;
+    }
+    try {
+      return JSON.parse(localStorage.getItem(key));
+    } catch {
+      return null;
+    }
+  },
+  async set(key, value) {
+    if (hasChromeStorage) return chrome.storage.local.set({ [key]: value });
+    localStorage.setItem(key, JSON.stringify(value));
+  },
 };

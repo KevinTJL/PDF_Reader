@@ -9,8 +9,6 @@ import {
 } from './exporter.js';
 import { fileHandles, fsAccessSupported, ensureWritable } from './handles.js';
 import { renderRegion, pageTextForAI } from './snapshot.js';
-import { platform } from './platform.js';
-import { DocText } from './doctext.js';
 import {
   COLORS, WIDTHS, TYPE_LABELS, DEFAULT_SETTINGS, sortAnnotations, downloadBlob, safeFilename,
   escapeHtml, cleanText, storage,
@@ -51,9 +49,6 @@ const els = {
   errorState: $('errorState'),
   errorText: $('errorText'),
   errorOriginal: $('errorOriginal'),
-  errorExt: $('btnErrorExt'),
-  textPanel: $('textPanel'),
-  docText: $('docText'),
   dropHint: $('dropHint'),
 };
 
@@ -595,20 +590,7 @@ function applySidebar() {
   for (const b of els.sidebar.querySelectorAll('[data-tab]')) b.classList.toggle('active', b.dataset.tab === tab);
   els.annList.hidden = tab !== 'annotations';
   els.outline.hidden = tab !== 'outline';
-  els.textPanel.hidden = tab !== 'text';
-  // 全文平时放在页面里但视觉隐藏（AI 助手仍能读到）；打开「全文」页时挪进侧栏直接显示
-  const showText = open && tab === 'text';
-  if (showText && els.docText.parentNode !== els.textPanel) els.textPanel.append(els.docText);
-  if (!showText && els.docText.parentNode !== document.body) document.body.append(els.docText);
-  els.docText.classList.toggle('visually-hidden', !showText);
 }
-
-const docText = new DocText(els.docText);
-let notesTimer = 0;
-store.addEventListener('change', () => {
-  clearTimeout(notesTimer);
-  notesTimer = setTimeout(() => docText.renderNotes(store.list), 400);
-});
 
 $('btnSidebar').addEventListener('click', () => {
   state.settings.sidebarOpen = !state.settings.sidebarOpen;
@@ -853,7 +835,7 @@ async function openNativeTab() {
   const hint = `已在新标签页用 Chrome 自带阅读器打开。在那个标签页里按 ${IS_MAC ? 'Ctrl+G' : 'Alt+G'}，Gemini 就能读这份 PDF。`;
   if (state.sourceUrl && /^(https?|file):/i.test(state.sourceUrl)) {
     try {
-      const res = await platform.runtime({ type: 'open-native-tab', url: state.sourceUrl });
+      const res = await chrome.runtime.sendMessage({ type: 'open-native-tab', url: state.sourceUrl });
       if (!res || !res.ok) throw new Error(res && res.error);
       toast(hint, { duration: 7000 });
     } catch (err) {
@@ -1048,7 +1030,7 @@ async function openNative() {
   if (!isWebSource()) return;
   await store.flush();
   try {
-    const res = await platform.runtime({ type: 'bypass-once', url: state.sourceUrl });
+    const res = await chrome.runtime.sendMessage({ type: 'bypass-once', url: state.sourceUrl });
     if (!res || !res.ok) throw new Error(res && res.error);
     location.href = state.sourceUrl;
   } catch {
@@ -1080,13 +1062,6 @@ async function pickAndOpen() {
 $('btnOpen').addEventListener('click', pickAndOpen);
 $('btnOpenBig').addEventListener('click', pickAndOpen);
 $('btnErrorOpen').addEventListener('click', pickAndOpen);
-els.errorExt.addEventListener('click', async () => {
-  try {
-    await platform.runtime({ type: 'open-in-extension', url: state.sourceUrl });
-  } catch (err) {
-    toast('无法切换：' + err.message, { type: 'error' });
-  }
-});
 els.errorOriginal.addEventListener('click', (e) => {
   e.preventDefault();
   openNative();
@@ -1099,7 +1074,7 @@ els.fileInput.addEventListener('change', () => {
 
 async function openFile(file, handle = null) {
   const data = new Uint8Array(await file.arrayBuffer());
-  history.replaceState(null, '', platform.baseUrl());
+  history.replaceState(null, '', location.pathname);
   await openPdf({ data, filename: file.name, handle });
 }
 
@@ -1193,7 +1168,6 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
     state.pdfDoc = null;
   }
 
-  docText.clear();
   state.sourceUrl = url;
   state.fileHandle = handle;
   state.savedHandle = null;
@@ -1229,16 +1203,7 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
   };
 
   try {
-    if (url && !platform.inExtension) {
-      // 网页版：由扩展代为下载（网页自己跨域下载会被拦）
-      data = await platform.fetchPdf(url, ({ loaded, total }) => {
-        els.loadingText.textContent = total
-          ? `正在加载 PDF… ${Math.min(100, Math.round((loaded / total) * 100))}%`
-          : `正在加载 PDF… ${(loaded / 1048576).toFixed(1)} MB`;
-      });
-    } else if (url && /^file:/i.test(url)) {
-      data = await readLocalFile(url);
-    }
+    if (url && /^file:/i.test(url)) data = await readLocalFile(url);
     let doc = await loadDoc(data ? { data } : { url });
     if (seq !== openSeq) return void destroyDoc(doc);
 
@@ -1312,30 +1277,24 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
     applySidebar();
     renderList();
     renderOutline(doc);
-    docText.build(doc, title).then(() => docText.renderNotes(store.list));
   } catch (err) {
     if (seq !== openSeq) return;
     console.error(err);
     state.loadingTask = null;
     let msg;
-    if (err.fileAccess || err.code === 'FILE_ACCESS') {
+    if (err.fileAccess) {
       msg = '没有读取本地文件的权限。请打开 chrome://extensions，找到「PDF 注释器」→「详细信息」，开启「允许访问文件网址」；或者点击下方按钮手动选择这个文件。';
     } else if (err.name === 'PasswordException' || state.passwordCancelled) {
       msg = '已取消输入密码。';
     } else if (err.name === 'InvalidPDFException') {
       msg = '文件不是有效的 PDF，或者已经损坏。';
-    } else if (err.name === 'ResponseException' || err.name === 'UnexpectedResponseException' || err.code === 'HTTP') {
+    } else if (err.name === 'ResponseException' || err.name === 'UnexpectedResponseException') {
       msg = `服务器返回了错误（${err.status || '网络错误'}）。这个文件可能需要登录，或者链接已失效。`;
-    } else if (err.code === 'NOT_PDF') {
-      msg = '这个地址返回的不是 PDF 文件。可能需要先在网站上登录，或者链接已失效。';
-    } else if (!platform.inExtension && !platform.connected && err instanceof TypeError) {
-      msg = '没有连接到 PDF 注释器扩展，网页版无法下载这个 PDF。请确认扩展已安装并启用，或者手动选择文件。';
     } else {
       msg = err.message || String(err);
     }
     els.errorText.textContent = msg;
     els.errorOriginal.hidden = !isWebSource();
-    els.errorExt.hidden = platform.inExtension || !platform.connected || !url;
     showState('error');
   }
 }
@@ -1436,14 +1395,6 @@ function getFileParam() {
 
 (async function init() {
   applyIcons();
-  document.body.classList.toggle('web-mode', !platform.inExtension);
-  await platform.init();
-  if (!platform.inExtension && !platform.connected) {
-    toast('没有连接到 PDF 注释器扩展：注释只会保存在这个网页里，网上的 PDF 也可能打不开。请确认扩展已安装并启用。', {
-      type: 'error',
-      duration: 9000,
-    });
-  }
   await loadSettings();
   setTool('select');
   renderToolColors();
@@ -1458,4 +1409,4 @@ function getFileParam() {
 })();
 
 // 方便调试
-globalThis.__pdfAnnotator = { pdfViewer, store, overlay, state, eventBus, setTool, platform };
+globalThis.__pdfAnnotator = { pdfViewer, store, overlay, state, eventBus, setTool };
