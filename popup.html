@@ -19,6 +19,19 @@
     <input type="checkbox" id="autoOpen" role="switch">
   </label>
 
+  <fieldset class="mode">
+    <legend>阅读器版本</legend>
+    <label class="radio">
+      <input type="radio" name="mode" value="web">
+      <span><strong>网页版</strong><small>Chrome 里的 Gemini 能读取当前页面和选中的文字</small></span>
+    </label>
+    <label class="radio">
+      <input type="radio" name="mode" value="extension">
+      <span><strong>扩展内置版</strong><small>不需要联网；Gemini 读不到</small></span>
+    </label>
+    <p id="modeStatus" class="status" hidden></p>
+  </fieldset>
+
   <div class="actions">
     <button id="openCurrent" class="primary">在注释器中打开当前标签页</button>
     <button id="openLocal">打开本地 PDF 文件…</button>
@@ -32,6 +45,7 @@
 
   <footer>阅读时按 Ctrl+S 可把注释直接保存进 PDF 文件；注释也会自动保存在浏览器里。</footer>
 
+  <script src="js/shared.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
