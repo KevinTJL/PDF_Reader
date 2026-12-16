@@ -373,3 +373,28 @@ body:is(.tool-highlight, .tool-underline) .textLayer :is(span, br) {
 .note-cite:hover { background: #d9ddf5; }
 .notes-foot { padding: 4px 12px 6px; color: #9a9eb3; font-size: 11px; border-top: 1px solid var(--line); min-height: 22px; }
 .ann-card[draggable="true"] { cursor: grab; }
+
+/* ---------- 笔记里的公式 ---------- */
+.notes-editor-wrap { position: relative; }
+.note-math { cursor: pointer; border-radius: 4px; padding: 0 1px; }
+.note-math-block { display: block; margin: 6px 0 10px; padding: 4px 6px; border-radius: 6px; cursor: pointer; overflow-x: auto; overflow-y: hidden; }
+.note-math:hover, .note-math-block:hover { background: var(--accent-soft); }
+.note-math-block .katex-display { margin: 0; }
+.math-dialog {
+  position: absolute; left: 10px; right: 10px; top: 46px; z-index: 5; padding: 10px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+}
+.math-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
+.math-dialog-head label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.math-dialog textarea {
+  width: 100%; min-height: 64px; resize: vertical; padding: 8px; border: 1px solid var(--line); border-radius: 8px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; outline: none;
+}
+.math-dialog textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.math-preview { min-height: 40px; margin: 8px 0; padding: 8px; border-radius: 8px; background: #f7f8fb; overflow-x: auto; text-align: center; }
+.math-preview.empty { color: #a3a7ba; font-size: 12px; }
+.math-dialog-actions { display: flex; align-items: center; gap: 6px; }
+.math-dialog-actions .spacer { flex: 1; }
+.math-dialog-actions .hint { font-size: 11px; margin-right: 4px; }
+.math-dialog .btn-text.danger { color: var(--danger); }
+.btn-primary.btn-small { height: 28px; padding: 0 14px; font-size: 12.5px; }

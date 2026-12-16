@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PDF 注释器",
   "short_name": "PDF 注释器",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "在 Chrome 中阅读 PDF 时直接高亮、下划线、手写、框选和添加便签；Ctrl+S 把注释保存进 PDF；网页版可让 Chrome 里的 Gemini 读取正在看的论文。",
   "minimum_chrome_version": "128",
   "icons": {
