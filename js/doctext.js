@@ -4,6 +4,7 @@
 
 import { pageTextForAI } from './snapshot.js';
 import { sortAnnotations, TYPE_LABELS } from './util.js';
+import { noteToMarkdown } from './notes.js';
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -48,9 +49,15 @@ export class DocText {
     if (token === this.token) status.textContent = `全文共 ${doc.numPages} 页。`;
   }
 
-  renderNotes(list) {
+  renderNotes(list, notes = []) {
     if (!this.notesEl) return;
     this.notesEl.replaceChildren();
+    if (notes.length) {
+      this.notesEl.append(el('h2', `我的笔记（${notes.length} 条）`));
+      for (const n of [...notes].sort((a, b) => a.created - b.created)) {
+        this.notesEl.append(el('div', noteToMarkdown(n.html), 'page-text'));
+      }
+    }
     if (!list.length) return;
     this.notesEl.append(el('h2', `我的注释（${list.length} 条）`));
     const ul = el('ul');

@@ -11,6 +11,7 @@ import { fileHandles, fsAccessSupported, ensureWritable } from './handles.js';
 import { renderRegion, pageTextForAI } from './snapshot.js';
 import { platform } from './platform.js';
 import { DocText } from './doctext.js';
+import { NotesPane } from './notes.js';
 import {
   COLORS, WIDTHS, TYPE_LABELS, DEFAULT_SETTINGS, sortAnnotations, downloadBlob, safeFilename,
   escapeHtml, cleanText, storage,
@@ -281,6 +282,18 @@ eventBus.on('scalechanging', ({ scale, presetValue }) => {
   if (state.popover) requestAnimationFrame(positionPopover);
 });
 
+// 侧栏、笔记栏开关或窗口大小变化时，「自动 / 适合宽度 / 整页」缩放要重新适配
+let resizeTimer = 0;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!state.pdfDoc) return;
+    const v = pdfViewer.currentScaleValue;
+    if (v === 'auto' || v === 'page-width' || v === 'page-fit') pdfViewer.currentScaleValue = v;
+    if (state.popover) positionPopover();
+  }, 120);
+}).observe(els.container);
+
 let wheelFactor = 1;
 els.container.addEventListener(
   'wheel',
@@ -400,6 +413,7 @@ function renderPopover() {
   els.popover.innerHTML = `
     <div class="pop-head">
       <span class="pop-title">${TYPE_LABELS[a.type]} · 第 ${a.page + 1} 页</span>
+      <button class="icon-btn" data-act="to-note" title="加入笔记">${icon('notePlus')}</button>
       ${a.text ? `<button class="icon-btn" data-act="copy" title="复制原文">${icon('copy')}</button>` : ''}
       <button class="icon-btn danger" data-act="delete" title="删除（Delete）">${icon('trash')}</button>
       <button class="icon-btn" data-act="close" title="关闭（Esc）">${icon('x')}</button>
@@ -468,6 +482,10 @@ els.popover.addEventListener('click', async (e) => {
   else if (act === 'copy') {
     const a = store.get(p.id);
     await copyText(a.text);
+  } else if (act === 'to-note') {
+    const a = store.get(p.id);
+    closePopover();
+    if (a) notesPane.insertAnnotation(a);
   }
 });
 
@@ -539,6 +557,7 @@ function maybeShowSelbar() {
     <button class="icon-btn" data-act="underline" title="下划线">${icon('underline')}</button>
     <button class="icon-btn" data-act="note" title="高亮并写批注">${icon('note')}</button>
     <button class="icon-btn" data-act="copy" title="复制（自动去掉断行）">${icon('copy')}</button>
+    <button class="icon-btn" data-act="to-note" title="把选中的文字加入笔记">${icon('notePlus')}</button>
     <button class="icon-btn" data-act="ai" title="复制给 AI（附上标题和页码），然后在 Gemini 里粘贴">${icon('sparkles')}</button>`;
   els.selbar.hidden = false;
   const r = range.getBoundingClientRect();
@@ -573,6 +592,14 @@ els.selbar.addEventListener('click', async (e) => {
     }
   } else if (act === 'copy') {
     await copyText(cleanText(window.getSelection().toString()));
+  } else if (act === 'to-note') {
+    const sel = window.getSelection();
+    const text = cleanText(sel.toString());
+    const node = sel.rangeCount ? sel.getRangeAt(0).startContainer : null;
+    const el = node && (node.nodeType === 1 ? node : node.parentElement);
+    const pageEl = el && el.closest('.page');
+    if (text) notesPane.insertQuote(text, pageEl ? +pageEl.dataset.pageNumber : pdfViewer.currentPageNumber);
+    sel.removeAllRanges();
   } else if (act === 'ai') {
     const sel = window.getSelection();
     const text = cleanText(sel.toString());
@@ -605,9 +632,51 @@ function applySidebar() {
 
 const docText = new DocText(els.docText);
 let notesTimer = 0;
-store.addEventListener('change', () => {
+const refreshDocNotes = () => {
   clearTimeout(notesTimer);
-  notesTimer = setTimeout(() => docText.renderNotes(store.list), 400);
+  notesTimer = setTimeout(() => docText.renderNotes(store.list, store.notes), 400);
+};
+store.addEventListener('change', refreshDocNotes);
+store.addEventListener('notes', refreshDocNotes);
+
+// ---------------------------------------------------------------- 笔记栏
+
+const notesPane = new NotesPane({
+  store,
+  toast: (msg) => toast(msg),
+  onJump: (annId, page) => {
+    const a = annId && store.get(annId);
+    if (a) {
+      if (state.tool !== 'select') setTool('select');
+      overlay.jumpTo(a);
+      overlay.select(a.id, { flash: true });
+      setTimeout(() => {
+        if (!state.popover && overlay.selectedId === a.id) overlay.select(null);
+      }, 1800);
+    } else if (page >= 1 && state.pdfDoc && page <= pdfViewer.pagesCount) {
+      pdfViewer.currentPageNumber = page;
+    }
+  },
+  onVisibility: (open, width) => {
+    $('btnNotes').classList.toggle('active', open);
+    if (!state.pdfDoc) return;
+    state.settings.notesOpen = open;
+    if (width) state.settings.notesWidth = Math.round(width);
+    saveSettings();
+  },
+});
+$('btnNotes').addEventListener('click', () => {
+  if (requireDoc()) notesPane.toggle();
+});
+
+// 注释卡片可以拖进笔记
+els.annList.addEventListener('dragstart', (e) => {
+  const card = e.target.closest('.ann-card');
+  const a = card && store.get(card.dataset.id);
+  if (!a) return;
+  e.dataTransfer.setData('application/x-pdfa-ann', a.id);
+  e.dataTransfer.setData('text/plain', a.text || a.comment || '');
+  e.dataTransfer.effectAllowed = 'copy';
 });
 
 $('btnSidebar').addEventListener('click', () => {
@@ -649,7 +718,7 @@ function renderList() {
       html += `<div class="page-heading">第 ${page + 1} 页</div>`;
     }
     const sel = a.id === overlay.selectedId ? ' selected' : '';
-    html += `<div class="ann-card${sel}" data-id="${escapeHtml(a.id)}" style="--c:${escapeHtml(a.color)}">
+    html += `<div class="ann-card${sel}" draggable="true" title="点击跳转；可以拖进笔记" data-id="${escapeHtml(a.id)}" style="--c:${escapeHtml(a.color)}">
       <div class="meta">${TYPE_LABELS[a.type] || ''}${a.type === 'ink' ? `（${a.paths.length} 笔）` : ''}</div>
       ${a.text ? `<blockquote>${escapeHtml(a.text)}</blockquote>` : ''}
       ${a.comment ? `<div class="comment${a.text ? '' : ' solo'}">${escapeHtml(a.comment)}</div>` : ''}
@@ -756,7 +825,7 @@ async function exportPdf() {
   toast('正在生成带注释的 PDF…', { duration: 0 });
   try {
     const bytes = await state.pdfDoc.getData();
-    const out = await buildAnnotatedPdf(bytes, store.list, { fingerprint: state.fingerprint });
+    const out = await buildAnnotatedPdf(bytes, store.list, { fingerprint: state.fingerprint, notes: store.notes });
     downloadBlob(new Blob([out], { type: 'application/pdf' }), `${baseName()}_注释版.pdf`);
     toast(`已导出带 ${store.list.length} 条注释的 PDF`);
   } catch (err) {
@@ -934,6 +1003,7 @@ async function saveToFile({ saveAs = false } = {}) {
     }
     toast('正在保存…', { duration: 0 });
     const bytes = await buildAnnotatedPdf(await state.pdfDoc.getData(), store.list, {
+      notes: store.notes,
       fingerprint: state.fingerprint,
       savedAt: Date.now(),
     });
@@ -973,7 +1043,7 @@ $('btnSave').addEventListener('click', () => saveToFile());
 async function annotatedBlob() {
   const bytes = await state.pdfDoc.getData();
   if (!store.list.length) return new Blob([bytes], { type: 'application/pdf' });
-  return new Blob([await buildAnnotatedPdf(bytes, store.list, { fingerprint: state.fingerprint })], { type: 'application/pdf' });
+  return new Blob([await buildAnnotatedPdf(bytes, store.list, { fingerprint: state.fingerprint, notes: store.notes })], { type: 'application/pdf' });
 }
 
 /** 打印：生成带注释的 PDF，在新标签页用 Chrome 自带阅读器打开，在那里打印 */
@@ -995,7 +1065,7 @@ async function printAnnotated() {
 
 function exportMarkdown() {
   if (!requireDoc()) return;
-  const md = buildMarkdown(store.list, { title: state.title, source: state.sourceUrl || state.filename });
+  const md = buildMarkdown(store.list, { title: state.title, source: state.sourceUrl || state.filename, notes: store.notes });
   downloadBlob(new Blob([md], { type: 'text/markdown;charset=utf-8' }), `${baseName()}_笔记.md`);
 }
 
@@ -1003,6 +1073,7 @@ function exportJson() {
   if (!requireDoc()) return;
   const json = buildBackup({
     fingerprint: state.fingerprint, title: state.title, source: state.sourceUrl || state.filename, annotations: store.list,
+    notes: store.notes,
   });
   downloadBlob(new Blob([json], { type: 'application/json' }), `${baseName()}_注释备份.json`);
 }
@@ -1025,7 +1096,12 @@ els.jsonInput.addEventListener('change', async () => {
       byId.set(a.id, a);
     }
     store.replaceAll([...byId.values()]);
-    toast(`已导入 ${data.annotations.length} 条注释（新增 ${added} 条）`);
+    if (data.notes.length) {
+      const nById = new Map(store.notes.map((n) => [n.id, n]));
+      for (const n of data.notes) nById.set(n.id, n);
+      store.replaceNotes([...nById.values()]);
+    }
+    toast(`已导入 ${data.annotations.length} 条注释（新增 ${added} 条）${data.notes.length ? `、${data.notes.length} 条笔记` : ''}`);
   } catch (err) {
     toast('导入失败：' + err.message, { type: 'error', duration: 5000 });
   }
@@ -1184,6 +1260,7 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
     state.loadingTask.destroy().catch(() => {});
     state.loadingTask = null;
   }
+  notesPane.flush();
   if (state.pdfDoc) {
     await store.flush();
     pdfViewer.setDocument(null);
@@ -1288,16 +1365,16 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
       // 浏览器里的记录比文件新（上次改完没保存到文件），就用浏览器里的；否则以文件为准
       const browserNewer = (store.meta.annUpdated || 0) > embedded.savedAt;
       if (!browserNewer) {
-        store.load(embedded.annotations);
+        store.load(embedded.annotations, embedded.notes);
         store.meta.annUpdated = embedded.savedAt;
       }
       state.fileDirty = browserNewer;
     } else {
       if (store.migratedCount) {
         store.setMeta({}); // 写入新指纹下
-        toast(`这个网址的文件内容有变化，已恢复上次的 ${store.migratedCount} 条注释（位置可能略有偏差）`, { duration: 6000 });
+        toast(`这个网址的文件内容有变化，已恢复上次的 ${store.migratedCount} 条注释和笔记（位置可能略有偏差）`, { duration: 6000 });
       }
-      state.fileDirty = store.list.length > 0; // 文件里还没有这些注释
+      state.fileDirty = store.list.length > 0 || store.notes.length > 0; // 文件里还没有这些注释
     }
 
     state.targetKey = isFileSource() ? 'file:' + url : 'fp:' + state.fingerprint;
@@ -1312,7 +1389,9 @@ async function openPdf({ url = null, data = null, filename = '', handle = null }
     applySidebar();
     renderList();
     renderOutline(doc);
-    docText.build(doc, title).then(() => docText.renderNotes(store.list));
+    docText.build(doc, title).then(() => docText.renderNotes(store.list, store.notes));
+    notesPane.reset();
+    if (state.settings.notesOpen && !notesPane.isOpen) notesPane.setOpen(true);
   } catch (err) {
     if (seq !== openSeq) return;
     console.error(err);
@@ -1404,9 +1483,15 @@ document.addEventListener('keydown', (e) => {
 });
 
 // 离开页面前把没保存完的写进去
-window.addEventListener('pagehide', () => store.flush());
+window.addEventListener('pagehide', () => {
+  notesPane.saveNow();
+  store.flush();
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') store.flush();
+  if (document.visibilityState === 'hidden') {
+    notesPane.saveNow();
+    store.flush();
+  }
 });
 
 // ---------------------------------------------------------------- 提示
@@ -1445,6 +1530,7 @@ function getFileParam() {
     });
   }
   await loadSettings();
+  if (state.settings.notesWidth) $('notesPane').style.width = state.settings.notesWidth + 'px';
   setTool('select');
   renderToolColors();
   updateUndoButtons();

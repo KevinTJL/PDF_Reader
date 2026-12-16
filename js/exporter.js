@@ -7,6 +7,7 @@ import {
   HIGHLIGHT_OPACITY, NOTE_SIZE,
 } from './util.js';
 import { underlineGeom, smoothSegments, luminance } from './geometry.js';
+import { noteToMarkdown, sanitizeNoteHtml } from './notes.js';
 
 export class EncryptedPdfError extends Error {}
 
@@ -15,6 +16,20 @@ export class EncryptedPdfError extends Error {}
 const DATA_KEY = 'PDFAnnotatorData';
 const INFO_MARK = 'PDFAnnotator';
 const INFO_SAVED = 'PDFAnnotatorSaved';
+const INFO_NOTES = 'PDFAnnotatorNotes';
+
+/** 只保留结构正确的笔记，并清洗 HTML */
+export function cleanNotes(notes) {
+  if (!Array.isArray(notes)) return [];
+  return notes
+    .filter((n) => n && typeof n.id === 'string' && /^[a-z0-9]{1,40}$/i.test(n.id) && typeof n.html === 'string')
+    .map((n) => ({
+      id: n.id,
+      html: sanitizeNoteHtml(n.html),
+      created: Number(n.created) || Date.now(),
+      modified: Number(n.modified) || Date.now(),
+    }));
+}
 
 const textOf = (obj) => (obj && typeof obj.decodeText === 'function' ? obj.decodeText() : null);
 
@@ -41,9 +56,10 @@ function stripOwnAnnotations(doc) {
       try {
         const a = JSON.parse(data);
         a.page = pageIndex;
+        if (typeof a.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(a.color)) a.color = '#ffd400';
         // 批注文字以 PDF 里的 /Contents 为准（可能在 Acrobat 里改过）
         a.comment = textOf(dict.lookup(PDFName.of('Contents'))) || '';
-        found.push(a);
+        if (typeof a.id === 'string' && VALID_TYPES.has(a.type)) found.push(a);
       } catch {}
       annots.remove(i);
       // 连同外观流一起删掉，避免反复保存后文件越来越大
@@ -57,17 +73,22 @@ function stripOwnAnnotations(doc) {
   });
   const info = doc.getInfoDict();
   const savedAt = Number(textOf(info.lookup(PDFName.of(INFO_SAVED)))) || 0;
+  let notes = [];
+  try {
+    notes = cleanNotes(JSON.parse(textOf(info.lookup(PDFName.of(INFO_NOTES))) || '[]'));
+  } catch {}
   info.delete(PDFName.of(INFO_MARK));
   info.delete(PDFName.of(INFO_SAVED));
-  return { annotations: found.reverse(), savedAt };
+  info.delete(PDFName.of(INFO_NOTES));
+  return { annotations: found.reverse(), notes, savedAt };
 }
 
 /** 打开本工具保存过的 PDF 时调用：取出注释数据，并返回去掉这些注释后的 PDF 字节 */
 export async function extractEmbedded(bytes) {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
   if (doc.isEncrypted) return null;
-  const { annotations, savedAt } = stripOwnAnnotations(doc);
-  return { bytes: await doc.save(), annotations, savedAt };
+  const { annotations, notes, savedAt } = stripOwnAnnotations(doc);
+  return { bytes: await doc.save(), annotations, notes, savedAt };
 }
 
 const f = (n) => {
@@ -179,7 +200,7 @@ function annotSpec(a) {
  * 会先去掉本工具以前写入的注释（不会重复叠加），并保证文档有 /ID，
  * 让 PDF.js 算出的文件指纹在保存前后保持一致。
  */
-export async function buildAnnotatedPdf(bytes, annotations, { fingerprint = null, savedAt = Date.now() } = {}) {
+export async function buildAnnotatedPdf(bytes, annotations, { fingerprint = null, savedAt = Date.now(), notes = [] } = {}) {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
   if (doc.isEncrypted) throw new EncryptedPdfError('PDF is encrypted');
   const ctx = doc.context;
@@ -222,16 +243,28 @@ export async function buildAnnotatedPdf(bytes, annotations, { fingerprint = null
   const info = doc.getInfoDict();
   info.set(PDFName.of(INFO_MARK), PDFString.of('1'));
   info.set(PDFName.of(INFO_SAVED), PDFString.of(String(savedAt)));
+  // 自由笔记存在文档信息里（PDF 阅读器不显示，本工具打开时会还原）
+  if (notes.length) info.set(PDFName.of(INFO_NOTES), PDFHexString.fromText(JSON.stringify(notes)));
   return doc.save();
 }
 
 const rgbRound = (rgb) => rgb.map((c) => Math.round(c * 1000) / 1000);
 
 /** Markdown 读书笔记 */
-export function buildMarkdown(annotations, { title, source }) {
+export function buildMarkdown(annotations, { title, source, notes = [] }) {
   const out = [`# ${title}`, ''];
   if (source) out.push(`> 来源：${source}  `);
-  out.push(`> 导出时间：${formatTime()} · 共 ${annotations.length} 条注释`, '');
+  out.push(`> 导出时间：${formatTime()} · 共 ${annotations.length} 条注释${notes.length ? ` · ${notes.length} 条笔记` : ''}`, '');
+  if (notes.length) {
+    out.push('## 我的笔记', '');
+    [...notes]
+      .sort((a, b) => a.created - b.created)
+      .forEach((n, i) => {
+        if (i) out.push('---', '');
+        out.push(noteToMarkdown(n.html), '');
+      });
+    if (annotations.length) out.push('## 注释', '');
+  }
   const indent = (s) => s.replace(/\n/g, '\n    ');
   let page = -1;
   for (const a of sortAnnotations(annotations)) {
@@ -256,9 +289,9 @@ export function buildMarkdown(annotations, { title, source }) {
   return out.join('\n');
 }
 
-export function buildBackup({ fingerprint, title, source, annotations }) {
+export function buildBackup({ fingerprint, title, source, annotations, notes = [] }) {
   return JSON.stringify(
-    { format: 'pdf-annotator-backup', version: 1, fingerprint, title, source, exported: new Date().toISOString(), annotations },
+    { format: 'pdf-annotator-backup', version: 1, fingerprint, title, source, exported: new Date().toISOString(), annotations, notes },
     null,
     2
   );
@@ -272,7 +305,10 @@ export function parseBackup(text) {
     throw new Error('这不是 PDF 注释器导出的备份文件');
   }
   data.annotations = data.annotations.filter(
-    (a) => a && typeof a.id === 'string' && VALID_TYPES.has(a.type) && Number.isInteger(a.page) && typeof a.color === 'string'
+    (a) =>
+      a && typeof a.id === 'string' && VALID_TYPES.has(a.type) && Number.isInteger(a.page) &&
+      typeof a.color === 'string' && /^#[0-9a-f]{6}$/i.test(a.color)
   );
+  data.notes = cleanNotes(data.notes);
   return data;
 }
